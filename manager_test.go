@@ -377,6 +377,34 @@ func TestOfflineListRetainsLegacyReservations(t *testing.T) {
 	}
 }
 
+func TestOwnerRegistryReclaimsOnlyPreviousKernelBootPIDs(t *testing.T) {
+	t.Parallel()
+	live := os.Getpid()
+	for _, test := range []struct {
+		name, kernelBoot, wantError string
+	}{
+		{"previous boot ignores a reused pid", "previous-boot", ""},
+		{"same boot keeps a live pid", "current-boot", "cannot adopt live or uncertain gopls pid"},
+		{"unstamped keeps a live pid", "", "cannot adopt live or uncertain gopls pid"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestManager(t)
+			m.kernelBoot = "current-boot"
+			mustWriteMap(t, m.mapPath, []record{{Worktree: "/reused", PID: live, Port: firstPort,
+				OwnerBoot: "previous-owner", KernelBoot: test.kernelBoot}})
+			err := validateOwnerRegistry(t.Context(), &m)
+			if test.wantError == "" {
+				require.NoError(t, err)
+				require.Empty(t, mustReadMap(t, m.mapPath), "previous-boot reservations are reclaimed")
+				return
+			}
+			require.ErrorContains(t, err, test.wantError)
+			require.Len(t, mustReadMap(t, m.mapPath), 1)
+		})
+	}
+}
+
 func TestBasePortIsStableAndInRange(t *testing.T) {
 	t.Parallel()
 	const worktree = "/Users/example/src/repository"

@@ -213,7 +213,7 @@ those boundaries. The checked refinements relate models to each other.
 | Uncertain delivery is not replayed as a new execution | `router.beginOperation`, transport delivery certainty, `supervisor.rejectedBeforeDelivery` | `TestSupervisorUncertainPostDoesNotReplayExecutedTool` executes once, loses POST acknowledgement, then observes abandoned ownership |
 | Signals require owned identity; TERM is not exit | `startOwnedGuardian`, `guardianChild.Signal`, `guardianController`, `runGuardian`, `supervisor.terminate`, `fenceUncertain` | Guardian OS tests and `TestGuardianCleanupProofDoesNotReleaseBeforeGuardianExit` distinguish child/group proof from guardian Wait. Unexpected guardian EOF/death is uncertainty |
 | No slot/FD refund while startup ownership uncertain | `guardianStartError.Released`, stable port lifetime lease, `startOwnedGuardian`, `supervisor.maintenanceSweep`, `confirmExited` | `TestGuardianPartialStartReturnsRetainedCapacityContract`, `TestGuardianPreForkCrashReconcilesOnlyAfterLeaseRelease`, `TestGuardianInheritedLifetimeLeaseSurvivesParentCopyClosing` |
-| Boot/session fencing and conservative restart | `ownerNonce`, `startGeneration`, `connection`, `available`; private versioned Unix owner endpoint; `withSupervisorSingleton`, `guardianRecovery`, `validateOwnerRegistry` | `TestSupervisorProtocolAndConfigMismatchFailBeforeAllocation`, `TestGuardianRecoveryKeepsPositivePIDAndLegacyUncertainty`; a complete two-owner stale-session/crash-window runtime matrix remains a separate integration obligation |
+| Boot/session fencing and conservative restart | `ownerNonce`, `startGeneration`, `connection`, `available`; private versioned Unix owner endpoint; `withSupervisorSingleton`, `guardianRecovery`, `validateOwnerRegistry` | `TestSupervisorProtocolAndConfigMismatchFailBeforeAllocation`, `TestGuardianRecoveryKeepsPositivePIDAndLegacyUncertainty`; `TestGuardianRecoveryReclaimsOnlyPreviousBootManifests` and `TestOwnerRegistryReclaimsOnlyPreviousKernelBootPIDs` cover kernel-boot stamps, since a reboot lies outside the models; a complete two-owner stale-session/crash-window runtime matrix remains a separate integration obligation |
 | Storage errors cannot erase reservations | `supervisor.terminate` persists matching boot/generation before signal; `confirmExited` retains generation/FD quota until registry removal and directory sync succeed | `TestSupervisorCorruptRegistryNeverLosesReservations` covers malformed storage. `TestAuditRealGoplsRegistryCrashBoundaries` and `TestAuditRealGoplsLifecycleCrashBoundaries` cover process death and a failed directory-sync retry |
 | Finite FD allocation | `supervisorFDAllowance`, `reserveGenerationFDs`, `countWatchDescriptors`, child RLIMIT and guardian allowance | Runtime budget/OS pressure tests must establish the concrete bounds; `ReservationCore` proves only abstract retained-slot containment |
 | Payload and ID ownership independent of operation credits | `validOwnerID`, `reserveMessageBytes`, `retainMessage`, `releaseMessage`, `releaseRetainedMessages`, `writeToClient` | `FuzzRetainedPayloadAccounting` compares actual queue credits and bytes with an ownership ledger. `TestSupervisorCancellationDoesNotRefundQueuedPayload`, `TestSupervisorBlockedWriterKeepsPayloadChargedAcrossChurn` and `TestSupervisorOpaqueIDBoundaryAndControls` check production boundaries |
@@ -271,10 +271,10 @@ checks model traces. Runtime conformance is reviewed against code and tests.
 ## Tool pins and observed verification
 
 The official `tlaplus/tlaplus` v1.8.0 asset used here reports TLC
-`2026.11.15.002146` and SHA-256
-`7e53aa636dac8a3cb0533f343115c0548e03fc0ce5edc7739becf58d3d0fb84f`.
-The official `tlaplus/tlapm` assets pinned here report commit `bf665f4`.
-Darwin/arm64 asset `753937802` and Linux/amd64 asset `753940334` have their
+`2026.12.01.201816` and SHA-256
+`71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7`.
+The official `tlaplus/tlapm` assets pinned here report commit `f075721`.
+Darwin/arm64 asset `824778544` and Linux/amd64 asset `824764060` have their
 GitHub-published SHA-256 digests pinned in `check.ts`. The runner verifies the
 prover's reported revision before proofs. The rolling `1.6.0-pre` download URLs
 are not used because upstream replaces their contents. Sources:

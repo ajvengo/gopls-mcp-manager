@@ -655,6 +655,25 @@ func TestSupervisorStartupFailureCleanup(t *testing.T) {
 	}
 }
 
+func TestSupervisorPublishesKernelBootInRegistry(t *testing.T) {
+	t.Parallel()
+	s := testSupervisor(t)
+	s.m.kernelBoot = "current-boot"
+	s.start = func(context.Context, string, int, int) (*guardianChild, error) {
+		done := make(chan struct{})
+		var stopped sync.Once
+		stop := func(os.Signal) error { stopped.Do(func() { close(done) }); return nil }
+		return &guardianChild{Process: &os.Process{Pid: 123}, ConfirmedDone: done, Signal: stop, CloseOwner: func() error { return stop(syscall.SIGTERM) }}, nil
+	}
+	s.ready = func(context.Context, int, int) error { return nil }
+	r, err := s.ensureRecord(t.Context(), t.TempDir())
+	require.NoError(t, err)
+	require.Equal(t, "current-boot", r.KernelBoot)
+	records := mustReadMap(t, s.m.mapPath)
+	require.Len(t, records, 1)
+	require.Equal(t, "current-boot", records[0].KernelBoot)
+}
+
 func TestSupervisorConcurrentStartsReserveDistinctPorts(t *testing.T) {
 	t.Parallel()
 	s := testSupervisor(t)

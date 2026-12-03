@@ -472,6 +472,7 @@ func auditRealGoplsHotRestart(t *testing.T, original, crash string) {
 	require.NoError(t, owner.Start())
 	ownerDone := make(chan error, 1)
 	go func() { ownerDone <- owner.Wait() }()
+	boot := testKernelBoot(t)
 	t.Cleanup(func() {
 		currentPID := owner.Process.Pid
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -485,7 +486,7 @@ func auditRealGoplsHotRestart(t *testing.T, original, crash string) {
 			_ = process.Signal(syscall.SIGTERM)
 		}
 		assert.Eventually(t, func() bool {
-			count, err := guardianManifestCount(guardianStateDir(m))
+			count, err := guardianManifestCount(guardianStateDir(m), boot)
 			return err == nil && count == 0 && supervisorPing(cleanupCtx, m) != nil
 		}, 15*time.Second, 10*time.Millisecond, "integration left an owner or guardian")
 	})

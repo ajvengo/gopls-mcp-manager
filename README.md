@@ -51,6 +51,9 @@ It checks retirement every 30 s. `GOPLS_MANAGER_IDLE_TIMEOUT` (default `1h`)
 sets both the idle interval and abandoned-work grace. Quiet connections allow
 retirement and reconnect on the next call. Ordinary retirement sends SIGTERM
 and waits 10 s. Unconfirmed exit or failed cleanup retains capacity.
+After a reboot the owner discards guardian manifests and registry records
+stamped with the previous kernel boot. State written before stamping, or by an
+older binary after a downgrade, still needs manual cleanup.
 [Owner contract](SPEC.md#persistent-owner-contract)
 
 Frontends must match the owner's private protocol and resource configuration.

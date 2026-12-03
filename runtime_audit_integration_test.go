@@ -27,9 +27,10 @@ type auditOwnerProcess struct {
 
 func startAuditOwner(t *testing.T, ctx context.Context, binary string, m *manager) *auditOwnerProcess {
 	t.Helper()
+	boot := testKernelBoot(t)
 	t.Cleanup(func() {
 		assert.Eventually(t, func() bool {
-			count, err := guardianManifestCount(guardianStateDir(m))
+			count, err := guardianManifestCount(guardianStateDir(m), boot)
 			return err == nil && count == 0
 		}, 15*time.Second, 20*time.Millisecond, "disposable guardian residue")
 	})
@@ -280,7 +281,7 @@ if os.Getenv("GOPLS_AUDIT_CRASH") == "after-child-start" {
 				require.ErrorContains(t, auditEnsure(ctx, m, linked), "shared gopls server limit reached")
 				check, stop := context.WithTimeout(ctx, 200*time.Millisecond)
 				defer stop()
-				require.ErrorContains(t, guardianRecovery(check, guardianStateDir(m)), "exit is unconfirmed")
+				require.ErrorContains(t, guardianRecovery(check, guardianStateDir(m), testKernelBoot(t)), "exit is unconfirmed")
 				return
 			}
 			select {
@@ -296,7 +297,7 @@ if os.Getenv("GOPLS_AUDIT_CRASH") == "after-child-start" {
 			} else {
 				require.Empty(t, records)
 			}
-			require.NoError(t, guardianRecovery(ctx, guardianStateDir(m)))
+			require.NoError(t, guardianRecovery(ctx, guardianStateDir(m), testKernelBoot(t)))
 			t.Setenv("GOPLS_AUDIT_CRASH", "")
 			startAuditOwner(t, ctx, binary, m)
 			require.NoError(t, auditEnsure(ctx, m, root))

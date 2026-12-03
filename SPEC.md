@@ -77,7 +77,8 @@ intact. See [known limits](#10-known-limits) and P5 for runtime compatibility.
 
 O6. **Recovery.** The owner survives zero clients. The first normal call after
 idle retirement reconnects before delivery. Legacy reservations require offline
-operator reconciliation (P1).
+operator reconciliation (P1). Guardian manifests and registry records stamped
+with an earlier kernel boot are reclaimed automatically (P1a).
 → `TestSupervisorTwoBridgesAndHTTPShareAndReconnectAfterIdle`
 
 O7. **Separate lifetimes.** Routers require an explicit owner and retain local
@@ -456,10 +457,11 @@ cleanup (P2a); frontend exit does not stop the shared owner or other clients.
 `~/.local/share/gopls-ports.map` is mode `0600`, one JSON object per line:
 
 ```json
-{"Worktree":"/Users/x/src/repo","Port":62001,"PID":4242,"OwnerBoot":"boot-token","Generation":"generation-token","GuardianPID":4241,"StartedAt":1754218800,"StartedAtMilli":1754218800417}
+{"Worktree":"/Users/x/src/repo","Port":62001,"PID":4242,"OwnerBoot":"boot-token","Generation":"generation-token","GuardianPID":4241,"KernelBoot":"kernel-boot-id","StartedAt":1754218800,"StartedAtMilli":1754218800417}
 ```
 
-Current generations carry `OwnerBoot`, `Generation` and `GuardianPID`;
+Current generations carry `OwnerBoot`, `Generation`, `GuardianPID` and
+`KernelBoot` (P1a);
 `Terminating: true` retains a generation during teardown. Legacy rows without
 owner metadata parse but require offline reconciliation (O6); they are not
 adopted. `Uses` and `UsedAt` are retained legacy fields, unused for admission or
@@ -545,6 +547,22 @@ fresh anchored-group exit and actual guardian exit. Unstarted failure refunds
 only after released-lease reconciliation proves no child started. Recovery
 refuses unresolved manifests/busy leases; no age/PID adoption guesses or direct
 frontend spawns are allowed.
+
+P1a. The owner reads the kernel boot identity (`kern.bootsessionuuid` on macOS,
+`/proc/sys/kernel/random/boot_id` on Linux) before recovery and stamps every
+guardian manifest and registry record with it. Startup and guardian launch fail
+if it is unreadable. A reboot ends every process, so a stamp that differs from
+the current boot is proof of exit; it never authorizes a signal. Recovery
+removes such a manifest only after acquiring its released lifetime lease.
+Registry validation treats such a record as exited without probing its PID,
+which may now belong to an unrelated process. Unstamped state from earlier
+versions and same-boot state keep the P1 and O6 rules, so the first reboot
+after upgrading may still need manual cleanup. Older binaries reject stamped
+manifests as invalid and retain them; a downgrade needs manual cleanup.
+→ `TestGuardianRecoveryReclaimsOnlyPreviousBootManifests`,
+`TestGuardianManifestCarriesKernelBoot`, `TestKernelBootIsStableAndValidated`,
+`TestOwnerRegistryReclaimsOnlyPreviousKernelBootPIDs`,
+`TestSupervisorPublishesKernelBootInRegistry`
 
 Guardian manifest reads share the registry's nonblocking, no-follow regular-file
 opener and enforce a 64 KiB manifest cap, including if the file grows during the

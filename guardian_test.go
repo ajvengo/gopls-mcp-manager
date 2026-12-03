@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -223,7 +224,7 @@ func newGuardianFixture(t *testing.T, mode string, guardianArgs ...string) guard
 	require.NoError(t, err)
 	stop := filepath.Join(dir, "stop")
 	config := guardianConfig{Version: guardianProtocol, Worktree: dir, Port: firstPort,
-		Token: rand.Text(), Command: binary, MaxOpenFiles: 512,
+		Token: rand.Text(), Boot: testKernelBoot(t), Command: binary, MaxOpenFiles: 512,
 		ExecArgs: []string{"-test.run=^TestGuardianHelperProcess$", "--", "guardian-child"},
 		Args:     []string{"-test.run=^TestGuardianHelperProcess$", "--", mode, stop}}
 	config.StatePath = filepath.Join(dir, "state", "guardian-"+config.Token+".json")
@@ -313,7 +314,7 @@ func TestGuardianIgnoredTERMRetainsReservation(t *testing.T) {
 	require.FileExists(t, fixture.child.StatePath)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	require.Error(t, guardianRecovery(ctx, filepath.Dir(fixture.child.StatePath)))
+	require.Error(t, guardianRecovery(ctx, filepath.Dir(fixture.child.StatePath), testKernelBoot(t)))
 	require.NoError(t, fixture.child.Signal(syscall.SIGKILL), "explicit failed-start escalation is delegated to the owned child")
 	select {
 	case <-fixture.child.ConfirmedDone:
@@ -417,9 +418,9 @@ func TestGuardianRecoveryDoesNotGuessFromDeadPIDs(t *testing.T) {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
-		require.ErrorContains(t, guardianRecovery(ctx, dir), "reservation retained")
+		require.ErrorContains(t, guardianRecovery(ctx, dir, testKernelBoot(t)), "reservation retained")
 		require.Zero(t, time.Since(start))
-		require.NoError(t, guardianRecovery(t.Context(), filepath.Join(dir, "missing")))
+		require.NoError(t, guardianRecovery(t.Context(), filepath.Join(dir, "missing"), testKernelBoot(t)))
 	})
 }
 
@@ -565,12 +566,12 @@ func TestGuardianPreForkCrashReconcilesOnlyAfterLeaseRelease(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	require.ErrorIs(t, guardianRecovery(ctx, dir), context.DeadlineExceeded,
+	require.ErrorIs(t, guardianRecovery(ctx, dir, testKernelBoot(t)), context.DeadlineExceeded,
 		"both-zero metadata cannot override a live pre-start actor's lease")
 	require.FileExists(t, path)
 	require.NoError(t, command.Process.Kill(), "only this disposable owned pre-fork actor is killed")
 	require.Error(t, command.Wait())
-	require.NoError(t, guardianRecovery(t.Context(), dir),
+	require.NoError(t, guardianRecovery(t.Context(), dir, testKernelBoot(t)),
 		"released lifetime lease proves no actor can subsequently spawn")
 	require.NoFileExists(t, path)
 	after, err := os.Stat(lockPath)
@@ -611,12 +612,59 @@ func TestGuardianRecoveryKeepsPositivePIDAndLegacyUncertainty(t *testing.T) {
 				start := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 				defer cancel()
-				require.ErrorContains(t, guardianRecovery(ctx, dir), test.wantError)
+				require.ErrorContains(t, guardianRecovery(ctx, dir, testKernelBoot(t)), test.wantError)
 				require.Equal(t, test.wait, time.Since(start))
 				require.FileExists(t, path, "no age or PID-liveness guess permits cleanup")
 			})
 		})
 	}
+}
+
+func testKernelBoot(t *testing.T) string {
+	t.Helper()
+	boot, err := kernelBoot()
+	require.NoError(t, err)
+	return boot
+}
+
+func TestKernelBootIsStableAndValidated(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, testKernelBoot(t), testKernelBoot(t))
+	_, err := validKernelBoot("", nil)
+	require.ErrorContains(t, err, "invalid kernel boot identity")
+	_, err = validKernelBoot(strings.Repeat("x", kernelBootBytes+1), nil)
+	require.ErrorContains(t, err, "invalid kernel boot identity")
+	_, err = validKernelBoot("", os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestGuardianManifestCarriesKernelBoot(t *testing.T) {
+	fixture := newGuardianFixture(t, "normal")
+	record, err := guardianReadRecord(fixture.child.StatePath)
+	require.NoError(t, err)
+	require.Equal(t, testKernelBoot(t), record.Boot)
+}
+
+func TestGuardianRecoveryReclaimsOnlyPreviousBootManifests(t *testing.T) {
+	bubble(t, func(t *testing.T) {
+		dir, boot := t.TempDir(), testKernelBoot(t)
+		write := func(recordBoot string) string {
+			token := rand.Text()
+			path := filepath.Join(dir, "guardian-"+token+".json")
+			require.NoError(t, guardianWriteRecord(path, guardianRecord{Version: guardianProtocol,
+				Token: token, Worktree: dir, Port: firstPort, MaxOpenFiles: 512,
+				GuardianPID: 1, ChildPID: 1, Boot: recordBoot}))
+			return path
+		}
+		previous, current := write("previous-boot"), write(boot)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		require.ErrorContains(t, guardianRecovery(ctx, dir, testKernelBoot(t)), "1 guardian manifests and 0 live lifetime leases remain")
+		require.NoFileExists(t, previous, "a reboot ended every process of an earlier boot")
+		require.FileExists(t, current, "same-boot positive PIDs stay uncertain")
+		require.NoError(t, os.Remove(current))
+		require.NoError(t, guardianRecovery(t.Context(), dir, testKernelBoot(t)))
+	})
 }
 
 func TestGuardianPartialStartReturnsRetainedCapacityContract(t *testing.T) {
@@ -732,7 +780,7 @@ func TestGuardianProofAndRemovedManifestKeepLiveGuardianCapacity(t *testing.T) {
 	require.NoFileExists(t, fixture.child.StatePath)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	require.ErrorIs(t, guardianRecovery(ctx, filepath.Dir(fixture.child.StatePath)), context.DeadlineExceeded,
+	require.ErrorIs(t, guardianRecovery(ctx, filepath.Dir(fixture.child.StatePath), testKernelBoot(t)), context.DeadlineExceeded,
 		"restart cannot refund resident guardian capacity on manifest absence alone")
 	select {
 	case <-fixture.child.ConfirmedDone:
@@ -753,7 +801,7 @@ func TestGuardianProofAndRemovedManifestKeepLiveGuardianCapacity(t *testing.T) {
 	released, err = retained.Released()
 	require.NoError(t, err)
 	require.True(t, released)
-	require.NoError(t, guardianRecovery(t.Context(), filepath.Dir(fixture.child.StatePath)))
+	require.NoError(t, guardianRecovery(t.Context(), filepath.Dir(fixture.child.StatePath), testKernelBoot(t)))
 }
 
 func TestGuardianCompletionGateIsDeterministic(t *testing.T) {
