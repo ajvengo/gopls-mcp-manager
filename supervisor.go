@@ -711,7 +711,7 @@ func (s *supervisor) prepareGeneration(ctx context.Context, g *ownedGeneration) 
 			return nil, err
 		}
 		s.mu.Lock()
-		g.record = record{Worktree: g.worktree, Port: port, OwnerBoot: s.boot, Generation: g.id}
+		g.record = record{Worktree: g.worktree, Port: port, OwnerBoot: s.boot, Generation: g.id, KernelBoot: s.m.kernelBoot}
 		s.mu.Unlock()
 		return records, nil
 	})

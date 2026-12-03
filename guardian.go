@@ -126,7 +126,8 @@ func guardianServe(config guardianConfig, control io.Reader, status io.Writer) e
 	}()
 	record := guardianRecord{Version: guardianProtocol, Token: config.Token,
 		GuardianPID: os.Getpid(), Worktree: config.Worktree, Port: config.Port,
-		CreatedAt: time.Now().UnixMilli(), Scope: "process-group; telemetry suppression requested", MaxOpenFiles: config.MaxOpenFiles}
+		CreatedAt: time.Now().UnixMilli(), Scope: "process-group; telemetry suppression requested", MaxOpenFiles: config.MaxOpenFiles,
+		Boot: config.Boot}
 	if err := guardianWriteRecord(config.StatePath, record); err != nil {
 		return guardianUnstartedFailure(status, config.StatePath, err)
 	}
@@ -414,13 +415,15 @@ func guardianEscaped(rows []guardianRow, child, group int) bool {
 
 // guardianRecovery never signals a record's PID. A valid both-zero reservation
 // can be removed after its lifetime lease proves no pre-start actor remains.
-// Positive-PID uncertainty still needs the guardian's own child/group proof or
-// explicit operator reconciliation, even after the lease has been released.
-func guardianRecovery(ctx context.Context, stateDir string) error {
+// A record stamped with an earlier kernel boot is removed under its released
+// lease: a reboot ended every process it names. Other positive-PID uncertainty
+// still needs the guardian's own child/group proof or explicit operator
+// reconciliation, even after the lease has been released.
+func guardianRecovery(ctx context.Context, stateDir, boot string) error {
 	ctx, cancel := context.WithTimeout(ctx, guardianExitGrace)
 	defer cancel()
 	for {
-		count, err := guardianManifestCount(stateDir)
+		count, err := guardianManifestCount(stateDir, boot)
 		if err != nil {
 			return err
 		}
@@ -437,7 +440,7 @@ func guardianRecovery(ctx context.Context, stateDir string) error {
 	}
 }
 
-func guardianManifestCount(stateDir string) (int, error) {
+func guardianManifestCount(stateDir, boot string) (int, error) {
 	dir, err := os.Open(stateDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -468,8 +471,8 @@ func guardianManifestCount(stateDir string) (int, error) {
 			if err != nil {
 				return 0, err
 			}
-			if record.GuardianPID == 0 && record.ChildPID == 0 {
-				released, err := guardianReconcileUnstarted(path, record.Port)
+			if guardianPreviousBoot(record, boot) || record.GuardianPID == 0 && record.ChildPID == 0 {
+				released, err := guardianReconcile(path, record.Port, boot)
 				if err != nil {
 					return 0, err
 				}
@@ -580,7 +583,7 @@ func guardianReadRecord(path string) (guardianRecord, error) {
 	if record.Version != guardianProtocol || record.Port < firstPort || record.Port > lastPort ||
 		record.GuardianPID < 0 || record.ChildPID < 0 || !filepath.IsAbs(record.Worktree) ||
 		record.MaxOpenFiles < 256 || record.MaxOpenFiles > 1<<20 || len(record.Token) != 26 ||
-		filepath.Base(path) != "guardian-"+record.Token+".json" {
+		len(record.Boot) > kernelBootBytes || filepath.Base(path) != "guardian-"+record.Token+".json" {
 		return guardianRecord{}, errors.New("invalid or unsupported guardian manifest; reservation retained")
 	}
 	for _, c := range record.Token {
@@ -591,11 +594,21 @@ func guardianReadRecord(path string) (guardianRecord, error) {
 	return record, nil
 }
 
-// Absence under the exclusive lifetime lease proves no predecessor can still
-// start. Existing positive-PID records are ALWAYS uncertain, regardless of PID
-// probes, lease availability or age. For a both-zero record, re-read while
-// holding the lease before removing it. No process is signalled here.
+// guardianPreviousBoot reports a manifest from another kernel boot. An empty
+// boot on either side proves nothing.
+func guardianPreviousBoot(record guardianRecord, boot string) bool {
+	return boot != "" && record.Boot != "" && record.Boot != boot
+}
+
 func guardianReconcileUnstarted(path string, port int) (bool, error) {
+	return guardianReconcile(path, port, "")
+}
+
+// Absence under the exclusive lifetime lease proves no predecessor can still
+// start. Same-boot positive-PID records are ALWAYS uncertain, regardless of PID
+// probes, lease availability or age. For a both-zero or previous-boot record,
+// re-read while holding the lease before removing it. No process is signalled.
+func guardianReconcile(path string, port int, boot string) (bool, error) {
 	lease, err := guardianAcquireLease(filepath.Dir(path), port)
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
 		return false, nil
@@ -615,7 +628,7 @@ func guardianReconcileUnstarted(path string, port int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if record.Port != port || record.GuardianPID != 0 || record.ChildPID != 0 {
+	if record.Port != port || !guardianPreviousBoot(record, boot) && (record.GuardianPID != 0 || record.ChildPID != 0) {
 		return false, nil
 	}
 	if err := guardianRemoveRecord(path); err != nil {
@@ -709,6 +722,7 @@ type guardianConfig struct {
 	Port         int
 	StatePath    string
 	Token        string
+	Boot         string `json:",omitzero"`
 	Command      string
 	Args         []string
 	ExecArgs     []string
@@ -730,6 +744,9 @@ type guardianRecord struct {
 	MaxOpenFiles int
 	OwnerGone    bool   `json:",omitzero"`
 	Uncertain    string `json:",omitzero"`
+	// Boot is empty in manifests written before boot stamping; those keep the
+	// strict positive-PID retention rule.
+	Boot string `json:",omitzero"`
 }
 
 type guardianEvent struct {
@@ -754,8 +771,12 @@ func startGuardian(ctx context.Context, worktree string, port int, stateDir stri
 	if err != nil {
 		return nil, err
 	}
+	boot, err := kernelBoot()
+	if err != nil {
+		return nil, err
+	}
 	config := guardianConfig{Version: guardianProtocol, Worktree: worktree, Port: port,
-		Token: rand.Text(), Command: binary, Args: []string{"mcp", "-listen", mcpAddress(port)},
+		Token: rand.Text(), Boot: boot, Command: binary, Args: []string{"mcp", "-listen", mcpAddress(port)},
 		ExecArgs: []string{"internal-guardian", "child"}, MaxOpenFiles: maxOpenFiles}
 	config.StatePath = filepath.Join(stateDir, "guardian-"+config.Token+".json")
 	return startGuardianCommand(ctx, config, output, exec.Command(executable, "internal-guardian"))
@@ -885,7 +906,8 @@ func startGuardianCommand(ctx context.Context, config guardianConfig, output io.
 	// helper between fork and its first durable child identity update.
 	initial := guardianRecord{Version: guardianProtocol, Token: config.Token,
 		Worktree: config.Worktree, Port: config.Port, CreatedAt: time.Now().UnixMilli(),
-		Scope: "process-group; telemetry suppression requested", MaxOpenFiles: config.MaxOpenFiles}
+		Scope: "process-group; telemetry suppression requested", MaxOpenFiles: config.MaxOpenFiles,
+		Boot: config.Boot}
 	if err := guardianWriteRecord(config.StatePath, initial); err != nil {
 		return unstarted(err)
 	}
@@ -1090,7 +1112,8 @@ func guardianValidateConfig(config guardianConfig) error {
 		!filepath.IsAbs(config.StatePath) || config.Command == "" || len(config.Args) > 64 ||
 		len(config.ExecArgs) == 0 || len(config.ExecArgs) > 16 ||
 		config.MaxOpenFiles < 256 || config.MaxOpenFiles > 1<<20 ||
-		len(config.Token) != 26 || config.Port < firstPort || config.Port > lastPort {
+		len(config.Token) != 26 || config.Port < firstPort || config.Port > lastPort ||
+		len(config.Boot) > kernelBootBytes {
 		return errors.New("invalid guardian configuration")
 	}
 	for _, c := range config.Token {

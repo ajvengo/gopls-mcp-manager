@@ -99,7 +99,12 @@ func runSupervisor(ctx context.Context, m *manager) error {
 		if err := requireListenerCensus(); err != nil {
 			return err
 		}
-		if err := guardianRecovery(ctx, guardianStateDir(m)); err != nil {
+		boot, err := kernelBoot()
+		if err != nil {
+			return err
+		}
+		m.kernelBoot = boot
+		if err := guardianRecovery(ctx, guardianStateDir(m), boot); err != nil {
 			return err
 		}
 		if err := validateOwnerRegistry(ctx, m); err != nil {
@@ -401,19 +406,28 @@ func validateOwnerRegistry(ctx context.Context, m *manager) error {
 		if r.OwnerBoot == "" {
 			return fmt.Errorf("legacy process reservation requires explicit offline cleanup")
 		}
-		if !errors.Is(syscall.Kill(r.PID, 0), syscall.ESRCH) {
+		if !m.previousOwnerExited(r) {
 			return fmt.Errorf("cannot adopt live or uncertain gopls pid %d from a previous/legacy owner; stop legacy managers and wait for guardian cleanup before restarting", r.PID)
 		}
 	}
 	_, err = m.withMap(ctx, func(current []record) ([]record, error) {
 		for _, r := range current {
-			if r.OwnerBoot == "" || !errors.Is(syscall.Kill(r.PID, 0), syscall.ESRCH) {
+			if r.OwnerBoot == "" || !m.previousOwnerExited(r) {
 				return nil, fmt.Errorf("registry changed during supervisor startup; ownership is uncertain")
 			}
 		}
 		return nil, nil
 	})
 	return err
+}
+
+// A record stamped with an earlier kernel boot names a process the reboot
+// ended; its PID may since belong to an unrelated process, so it is not probed.
+func (m *manager) previousOwnerExited(r record) bool {
+	if r.KernelBoot != "" && r.KernelBoot != m.kernelBoot {
+		return true
+	}
+	return errors.Is(syscall.Kill(r.PID, 0), syscall.ESRCH)
 }
 
 func serveSupervisor(ctx context.Context, m *manager, listener net.Listener) error {

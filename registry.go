@@ -37,6 +37,8 @@ type manager struct {
 	openFiles   func(context.Context, []record) (map[int]int, error)
 	watch       *watchPlans
 	restart     restartOwner
+	// kernelBoot is set by the owner before recovery and stamps new records.
+	kernelBoot string
 }
 
 func (m *manager) diagnosticWriter() io.Writer {
@@ -145,7 +147,9 @@ type record struct {
 	OwnerBoot   string `json:",omitzero"`
 	Generation  string `json:",omitzero"`
 	GuardianPID int    `json:",omitzero"`
-	StartedAt   int64
+	// KernelBoot is empty in records written before boot stamping.
+	KernelBoot string `json:",omitzero"`
+	StartedAt  int64
 	// Millisecond precision for comparing module mtimes. Older records omit it.
 	StartedAtMilli int64 `json:",omitzero"`
 	Terminating    bool  `json:",omitzero"`
