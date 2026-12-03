@@ -23,17 +23,17 @@ await mkdir(toolDir, { recursive: true });
 await mkdir(evidenceDir, { recursive: true });
 const sha256 = (bytes: Uint8Array | string): string =>
   createHash('sha256').update(bytes).digest('hex');
-const jarHash = '7e53aa636dac8a3cb0533f343115c0548e03fc0ce5edc7739becf58d3d0fb84f';
+const jarHash = '71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7';
 const jar = join(toolDir, `tla2tools-${jarHash}.jar`);
-const tlapsCommit = 'bf665f4d162c1ae5010ca878578cd50a810ec205';
+const tlapsCommit = 'f0757214c0dc34f8a5ad952481c294853738c09d';
 const tlapsAssets: Record<string, { id: number; hash: string }> = {
   'darwin-arm64': {
-    id: 753937802,
-    hash: '05945a4e2c72d96a60b180fdb89403b36f9ef7a16d2f247c49667cafffb20318',
+    id: 824778544,
+    hash: 'b4e80ae0b5897a5f331f4e95d415e414affa14cee5190206c96e4d47ac66e4a2',
   },
   'linux-x64': {
-    id: 753940334,
-    hash: '1fcb037a300929d4bed8539511f65073fc19762abd9cea5260fe91d0f2d617df',
+    id: 824764060,
+    hash: '48bf961665547bb6789b73a494a5b1d692003c59cce3a8a8ee0e5171c59e1314',
   },
 };
 type TLCConfig = { model: string; config: string };

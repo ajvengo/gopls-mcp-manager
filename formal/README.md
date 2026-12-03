@@ -271,10 +271,10 @@ checks model traces. Runtime conformance is reviewed against code and tests.
 ## Tool pins and observed verification
 
 The official `tlaplus/tlaplus` v1.8.0 asset used here reports TLC
-`2026.11.15.002146` and SHA-256
-`7e53aa636dac8a3cb0533f343115c0548e03fc0ce5edc7739becf58d3d0fb84f`.
-The official `tlaplus/tlapm` assets pinned here report commit `bf665f4`.
-Darwin/arm64 asset `753937802` and Linux/amd64 asset `753940334` have their
+`2026.12.01.201816` and SHA-256
+`71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7`.
+The official `tlaplus/tlapm` assets pinned here report commit `f075721`.
+Darwin/arm64 asset `824778544` and Linux/amd64 asset `824764060` have their
 GitHub-published SHA-256 digests pinned in `check.ts`. The runner verifies the
 prover's reported revision before proofs. The rolling `1.6.0-pre` download URLs
 are not used because upstream replaces their contents. Sources:
